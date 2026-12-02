@@ -162,6 +162,60 @@
     .probe-table th, .probe-table td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: left; vertical-align: top; }
     .probe-table code { font-family: ui-monospace, monospace; }
     pre.stats { max-height: 320px; overflow: auto; margin: 0; color: #c7d5f5; }
+    .tool-label { color: var(--muted); font-size: 12px; }
+    .zoom-group { display: inline-flex; gap: 6px; align-items: center; }
+    .segmented.zoom-seg button { padding: 6px 10px; font-size: 12px; }
+    .mini-input {
+      background: #0b1428; color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; min-width: 130px;
+    }
+    .mini-input::placeholder { color: #6b7ca3; }
+    .mini-input:focus { outline: none; border-color: var(--accent); }
+    .name-input { min-width: 180px; flex: 1 1 180px; }
+    .action-btn {
+      appearance: none; border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel-2); color: var(--text); padding: 8px 14px; cursor: pointer; font: inherit;
+    }
+    .action-btn:hover { border-color: var(--accent); }
+    .action-btn.primary { background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 600; }
+    .action-btn.primary:hover { background: #2563eb; }
+    .action-btn:disabled { opacity: .55; cursor: wait; }
+    .region-intro { margin: 0 0 12px; font-size: 13px; }
+    .region-status {
+      border-radius: 10px; padding: 9px 12px; margin-bottom: 10px; font-size: 13px;
+      border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--muted);
+    }
+    .region-status.exact { border-color: rgba(52,211,153,.5); background: rgba(52,211,153,.10); color: #a7f3d0; }
+    .region-status.partial { border-color: rgba(251,191,36,.55); background: rgba(251,191,36,.10); color: #fde68a; }
+    .region-status.waiting { border-color: rgba(248,113,113,.6); background: rgba(248,113,113,.12); color: #fecaca; }
+    .region-status.error { border-color: rgba(248,113,113,.6); background: rgba(248,113,113,.12); color: #fecaca; white-space: pre-wrap; }
+    .region-report table.region-blocks { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8px 0; }
+    .region-report .region-blocks th, .region-report .region-blocks td {
+      border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top;
+    }
+    .region-report .region-blocks th { color: var(--muted); font-weight: 600; }
+    .status-pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .status-pill.ready, .status-pill.exact { color: #052e22; background: var(--good); }
+    .status-pill.missing_chunk, .status-pill.waiting, .status-pill.error { color: #450a0a; background: var(--bad); }
+    .status-pill.missing_base { color: #422006; background: var(--warn); }
+    .ledger-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; margin: 8px 0; }
+    .ledger-grid .cell { background: #0b1428; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+    .ledger-grid .cell .k { display: block; color: var(--muted); font-size: 11px; }
+    .ledger-grid .cell .v { font-family: ui-monospace, monospace; font-size: 13px; }
+    .range-list { max-height: 130px; overflow: auto; font-family: ui-monospace, monospace; font-size: 11px; color: #c7d5f5; background: #0b1428; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; margin: 6px 0; }
+    .request-list-wrap h3 { font-size: 13px; margin: 14px 0 8px; color: var(--text); }
+    .request-list { display: flex; flex-direction: column; gap: 8px; }
+    .req-item { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; background: rgba(255,255,255,.025); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .req-item .req-main { flex: 1 1 220px; min-width: 0; }
+    .req-item .req-name { font-weight: 600; font-size: 13px; }
+    .req-item .req-meta { color: var(--muted); font-size: 11px; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .req-item .req-actions { display: flex; gap: 6px; }
+    .req-item button { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+    .verify-tag { font-size: 11px; border-radius: 999px; padding: 1px 8px; font-weight: 700; }
+    .verify-tag.good { color: #052e22; background: var(--good); }
+    .verify-tag.bad { color: #450a0a; background: var(--bad); }
+    .index-info { margin-top: 10px; font-size: 11px; color: var(--muted); white-space: pre-wrap; word-break: break-all; }
+    .saved-badge { font-size: 11px; color: #a7f3d0; border: 1px solid rgba(52,211,153,.45); border-radius: 999px; padding: 1px 8px; }
     @media (max-width: 980px) {
       main { grid-template-columns: 1fr; }
     }
@@ -183,11 +237,20 @@
             <button type="button" data-layer="full">完整恢复 · Layer 1+2</button>
           </div>
           <label class="check"><input type="checkbox" id="gridToggle" checked> 显示分块/基块网格</label>
-          <label class="check"><input type="checkbox" id="faultToggle"> 模拟所需基块断开</label>
+          <label class="check"><input type="checkbox" id="faultToggle"> 模拟所需基块断开（点取）</label>
+          <div class="zoom-group">
+            <span class="tool-label">缩放</span>
+            <div class="segmented zoom-seg" id="zoomSeg" role="group" aria-label="显示缩放">
+              <button type="button" data-zoom="fit" class="active">适应</button>
+              <button type="button" data-zoom="1">1×</button>
+              <button type="button" data-zoom="2">2×</button>
+              <button type="button" data-zoom="4">4×</button>
+            </div>
+          </div>
         </div>
         <div class="canvas-wrap">
-          <canvas id="canvas" width="96" height="64" aria-label="图像取样画布"></canvas>
-          <div id="canvasHint">单击像素读取真实解码字节</div>
+          <canvas id="canvas" width="96" height="64" aria-label="图像取样与框选恢复画布"></canvas>
+          <div id="canvasHint">单击读取像素字节 · 按住拖拽框选区域做局部精确恢复（缩放不改变图像坐标）</div>
         </div>
         <div class="probe-bar" id="probeBar"></div>
       </div>
@@ -195,6 +258,31 @@
       <section class="card">
         <h2>两个跨块半透明探针核对</h2>
         <div id="probeResults" class="muted">正在读取探针…</div>
+      </section>
+
+      <section class="card" id="regionCard">
+        <h2>残差归档内核 · 压缩对照窗口（框选 → 读残差 → 局部精确）</h2>
+        <p class="muted region-intro">
+          在画布上拖拽出任意选区（跨块、窄条或逐步扩大均可）。残差归档内核按空间索引计算依赖范围，
+          只用 <code>pread</code> 读取相交修正块的字节，再以绑定的预览基图合成精确像素并叠加到选区；
+          缺少修正块/基块的部分以红色斜线明确标出，仍显示预览但绝不伪装成精确结果。
+        </p>
+        <div class="toolbar region-tools">
+          <label class="check"><input type="checkbox" id="prefetchToggle"> 预取邻块依赖</label>
+          <label class="check">缺块演练
+            <input id="missingBlockInput" class="mini-input" placeholder="bx,by 如 3,2；多个用 ;">
+          </label>
+          <input id="regionNameInput" class="mini-input name-input" placeholder="区域请求名称（保存时使用）">
+          <button type="button" class="action-btn primary" id="saveRegionBtn">保存区域请求</button>
+          <button type="button" class="action-btn" id="clearRegionBtn">清除精确选区</button>
+        </div>
+        <div id="regionStatus" class="region-status idle">尚未选择区域：画布当前是独立预览层，未读取任何修正残差字节。</div>
+        <div id="regionReport" class="region-report"></div>
+        <div class="request-list-wrap">
+          <h3>工程保存的区域请求（写入归档目录，重开可验证）</h3>
+          <div id="requestList" class="request-list"><span class="muted">加载中…</span></div>
+        </div>
+        <div id="indexInfo" class="index-info">空间索引成本加载中…</div>
       </section>
     </section>
 

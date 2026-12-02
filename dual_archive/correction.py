@@ -243,70 +243,77 @@ def build_correction(
     return header + bytes(table) + b"".join(payloads)
 
 
+def parse_correction_header(data: bytes) -> CorrectionHeader:
+    if len(data) < HEADER_SIZE:
+        raise CorrectionFormatError("correction file is shorter than header")
+    values = HEADER_STRUCT.unpack_from(data, 0)
+    (
+        magic,
+        version,
+        header_size,
+        width,
+        height,
+        channels,
+        source_bit_depth,
+        preview_bit_depth,
+        mapping_code,
+        block_size,
+        base_tile_width,
+        base_tile_height,
+        flags,
+        source_digest,
+        base_pixel_digest,
+        base_png_digest,
+        block_count,
+        table_offset,
+        payload_offset,
+    ) = values
+    if magic != DELTA_MAGIC:
+        raise CorrectionFormatError("bad correction magic")
+    if version != DELTA_VERSION:
+        raise CorrectionFormatError(f"unsupported correction version {version}")
+    if header_size != HEADER_SIZE:
+        raise CorrectionFormatError("correction header size mismatch")
+    if table_offset != HEADER_SIZE:
+        raise CorrectionFormatError("correction table offset mismatch")
+    if payload_offset != HEADER_SIZE + block_count * TABLE_ENTRY_SIZE:
+        raise CorrectionFormatError("correction payload offset mismatch")
+    return CorrectionHeader(
+        version=version,
+        header_size=header_size,
+        width=width,
+        height=height,
+        channels=channels,
+        source_bit_depth=source_bit_depth,
+        preview_bit_depth=preview_bit_depth,
+        mapping_code=mapping_code,
+        block_size=block_size,
+        base_tile_width=base_tile_width,
+        base_tile_height=base_tile_height,
+        flags=flags,
+        source_digest=source_digest,
+        base_pixel_digest=base_pixel_digest,
+        base_png_digest=base_png_digest,
+        block_count=block_count,
+        table_offset=table_offset,
+        payload_offset=payload_offset,
+    )
+
+
+def parse_block_table(data: bytes, header: CorrectionHeader) -> dict[tuple[int, int], BlockEntry]:
+    entries: dict[tuple[int, int], BlockEntry] = {}
+    for index in range(header.block_count):
+        offset = header.table_offset + index * TABLE_ENTRY_SIZE
+        bx, by, entry_offset, length, crc = TABLE_ENTRY_STRUCT.unpack_from(data, offset)
+        entries[(bx, by)] = BlockEntry(bx, by, entry_offset, length, crc)
+    return entries
+
+
 class CorrectionReader:
     def __init__(self, data: bytes):
         self.data = data
-        if len(data) < HEADER_SIZE:
-            raise CorrectionFormatError("correction file is shorter than header")
-        values = HEADER_STRUCT.unpack_from(data, 0)
-        (
-            magic,
-            version,
-            header_size,
-            width,
-            height,
-            channels,
-            source_bit_depth,
-            preview_bit_depth,
-            mapping_code,
-            block_size,
-            base_tile_width,
-            base_tile_height,
-            flags,
-            source_digest,
-            base_pixel_digest,
-            base_png_digest,
-            block_count,
-            table_offset,
-            payload_offset,
-        ) = values
-        if magic != DELTA_MAGIC:
-            raise CorrectionFormatError("bad correction magic")
-        if version != DELTA_VERSION:
-            raise CorrectionFormatError(f"unsupported correction version {version}")
-        if header_size != HEADER_SIZE:
-            raise CorrectionFormatError("correction header size mismatch")
-        if table_offset != HEADER_SIZE:
-            raise CorrectionFormatError("correction table offset mismatch")
-        if payload_offset != HEADER_SIZE + block_count * TABLE_ENTRY_SIZE:
-            raise CorrectionFormatError("correction payload offset mismatch")
-
-        self.header = CorrectionHeader(
-            version=version,
-            header_size=header_size,
-            width=width,
-            height=height,
-            channels=channels,
-            source_bit_depth=source_bit_depth,
-            preview_bit_depth=preview_bit_depth,
-            mapping_code=mapping_code,
-            block_size=block_size,
-            base_tile_width=base_tile_width,
-            base_tile_height=base_tile_height,
-            flags=flags,
-            source_digest=source_digest,
-            base_pixel_digest=base_pixel_digest,
-            base_png_digest=base_png_digest,
-            block_count=block_count,
-            table_offset=table_offset,
-            payload_offset=payload_offset,
-        )
-        self.entries: dict[tuple[int, int], BlockEntry] = {}
-        for index in range(block_count):
-            offset = table_offset + index * TABLE_ENTRY_SIZE
-            bx, by, entry_offset, length, crc = TABLE_ENTRY_STRUCT.unpack_from(data, offset)
-            entry = BlockEntry(bx, by, entry_offset, length, crc)
-            self.entries[(bx, by)] = entry
+        self.header = parse_correction_header(data)
+        self.entries = parse_block_table(data, self.header)
 
     @classmethod
     def from_path(cls, path: str | Path) -> "CorrectionReader":
@@ -351,28 +358,7 @@ class CorrectionReader:
         if entry.offset < 0 or end > len(self.data):
             raise CorrectionFormatError(f"correction block {key} is outside file")
         payload = self.data[entry.offset : end]
-        if zlib.crc32(payload) & 0xFFFFFFFF != entry.crc32:
-            raise CorrectionFormatError(f"CRC mismatch for correction block {key}")
-        if len(payload) < PAYLOAD_HEADER_SIZE:
-            raise CorrectionFormatError(f"truncated correction block header {key}")
-        x, y, width, height, count, codec, _flags = PAYLOAD_HEADER_STRUCT.unpack_from(payload, 0)
-        body = payload[PAYLOAD_HEADER_SIZE:]
-        if codec == CODEC_ZIGZAG_VARINT:
-            residual_data = body
-        elif codec == CODEC_ZIGZAG_VARINT_ZLIB:
-            try:
-                residual_data = zlib.decompress(body)
-            except zlib.error as exc:
-                raise CorrectionFormatError(f"cannot decompress block {key} residuals: {exc}") from exc
-        else:
-            raise CorrectionFormatError(f"unsupported residual codec {codec}")
-        deltas = decode_residuals(residual_data, count)
-        return BlockPayload(
-            rect=Rect(x, y, width, height),
-            sample_count=count,
-            codec=codec,
-            deltas=deltas,
-        )
+        return decode_block_payload(payload, key, expected_crc=entry.crc32)
 
     def all_block_keys(self) -> list[tuple[int, int]]:
         return sorted(self.entries)
@@ -380,6 +366,38 @@ class CorrectionReader:
     def verify_all_blocks(self) -> None:
         for key in self.all_block_keys():
             self.read_block(*key)
+
+
+def decode_block_payload(
+    payload: bytes, key: tuple[int, int], expected_crc: int | None = None
+) -> BlockPayload:
+    """Validate and decode one bounded correction chunk payload.
+
+    Shared by the whole-file reader and the metered random-access residual
+    reader so both paths apply identical CRC, header and codec rules.
+    """
+    if expected_crc is not None and zlib.crc32(payload) & 0xFFFFFFFF != expected_crc:
+        raise CorrectionFormatError(f"CRC mismatch for correction block {key}")
+    if len(payload) < PAYLOAD_HEADER_SIZE:
+        raise CorrectionFormatError(f"truncated correction block header {key}")
+    x, y, width, height, count, codec, _flags = PAYLOAD_HEADER_STRUCT.unpack_from(payload, 0)
+    body = payload[PAYLOAD_HEADER_SIZE:]
+    if codec == CODEC_ZIGZAG_VARINT:
+        residual_data = body
+    elif codec == CODEC_ZIGZAG_VARINT_ZLIB:
+        try:
+            residual_data = zlib.decompress(body)
+        except zlib.error as exc:
+            raise CorrectionFormatError(f"cannot decompress block {key} residuals: {exc}") from exc
+    else:
+        raise CorrectionFormatError(f"unsupported residual codec {codec}")
+    deltas = decode_residuals(residual_data, count)
+    return BlockPayload(
+        rect=Rect(x, y, width, height),
+        sample_count=count,
+        codec=codec,
+        deltas=deltas,
+    )
 
 
 def compose_block(

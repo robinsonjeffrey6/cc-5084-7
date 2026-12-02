@@ -34,3 +34,16 @@ class BaseBlockUnavailable(DualArchiveError):
         super().__init__(message)
         self.rect = rect
         self.base_tiles = base_tiles or []
+
+
+class CorrectionChunkMissing(DualArchiveError):
+    """A bounded correction chunk required by a region is not present in the store."""
+
+    def __init__(self, message, key=None, path=None):
+        super().__init__(message)
+        self.key = key
+        self.path = path
+
+
+class RegionRequestError(DualArchiveError):
+    """A region selection or saved region request is invalid."""

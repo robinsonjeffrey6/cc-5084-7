@@ -8,6 +8,7 @@ from pathlib import Path
 from .archive import ArchiveSession, archive_size_summary, build_archive, verify_archive
 from .fixtures import make_demo_raster
 from .png import read_png_file, write_png_file
+from .residual import ResidualArchive, export_chunk_directory
 
 
 def _print_json(value: object) -> None:
@@ -155,6 +156,101 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_index(args: argparse.Namespace) -> int:
+    kernel = ResidualArchive(args.archive)
+    try:
+        summary = kernel.index_summary()
+        if args.write:
+            path = kernel.materialize_index()
+            summary["materialized_index"] = str(path)
+        if args.json:
+            _print_json(summary)
+            return 0
+        index = summary["index"]
+        cost = summary["cost"]
+        print(f"Spatial index for {args.archive}")
+        print(
+            f"  grid {index['columns']}x{index['rows']} · blocks={index['block_count']} · "
+            f"serialized={index['index_bytes']} B (header 42 B + 24 B/record)"
+        )
+        print(
+            f"  index build read={cost['index_load_bytes']} B "
+            f"(correction header + block table only; no payload)"
+        )
+        print(f"  store backend: {summary['store_kind']} · {cost['chunk_layout']}")
+        if args.write:
+            print(f"  sidecar written: {summary['materialized_index']}")
+        else:
+            print("  pass --write to persist residual/spatial_index.idx")
+        print(f"  saved region requests: {summary['saved_request_count']}")
+        return 0
+    finally:
+        kernel.close()
+
+
+def _parse_rect_spec(value: str) -> tuple[int, int, int, int]:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError("--rect must be x,y,width,height")
+    try:
+        x, y, width, height = (int(part) for part in parts)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("--rect coordinates must be integers") from exc
+    return x, y, width, height
+
+
+def cmd_region_read(args: argparse.Namespace) -> int:
+    rect = _parse_rect_spec(args.rect)
+    kernel = ResidualArchive(args.archive)
+    try:
+        result = kernel.read_region(
+            rect,
+            missing_blocks=args.missing or None,
+            missing_base_tiles=args.missing_base or None,
+            prefetch_neighbors=args.prefetch,
+            prefetch_radius=args.prefetch_radius,
+        )
+        if args.out:
+            write_png_file(Path(args.out), result.overlay)
+        if args.json:
+            _print_json(result.to_dict(include_hex=args.hex))
+            return 0
+        coverage = result.coverage()
+        print(
+            f"region {rect[0]},{rect[1]} {rect[2]}x{rect[3]} -> status={result.status} "
+            f"exact={coverage['pixels_exact']}/{coverage['pixels_total']} "
+            f"blocks={coverage['blocks_exact']}/{coverage['blocks_required']}"
+        )
+        ledger = result.ledger
+        print(
+            f"disk reads: {len(ledger.ranges)} ranges · {ledger.total_bytes} bytes · "
+            f"blocks {ledger.block_keys_read}"
+        )
+        for block in result.plan.blocks:
+            rng = f"offset={block.offset} length={block.length}"
+            print(f"  block {list(block.key)} [{block.status}] intersection={block.intersection.to_dict()} {rng}"
+                  + (f" reason={block.reason}" if block.reason else ""))
+        if result.prefetched:
+            print(f"prefetched neighbor chunks: {[item['block'] for item in result.prefetched]}")
+        if args.out:
+            print(f"RGBA8 overlay (transparent = still waiting): {args.out}")
+        return 0
+    finally:
+        kernel.close()
+
+
+def cmd_chunk_export(args: argparse.Namespace) -> int:
+    summary = export_chunk_directory(args.archive, args.out)
+    if args.json:
+        _print_json(summary)
+        return 0
+    print(f"Exported {summary['chunk_count']} bounded chunks ({summary['chunk_bytes']} B)")
+    print(f"  chunk directory: {summary['chunk_directory']}")
+    print(f"  spatial index:   {summary['index_path']} ({summary['index_bytes']} B)")
+    print(f"  bytes read from monolithic stream during export: {summary['export_bytes_read']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m dual_archive.cli",
@@ -203,6 +299,42 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)
+
+    index = sub.add_parser("index", help="inspect/meter the bounded spatial index of the correction stream")
+    index.add_argument("archive")
+    index.add_argument("--write", action="store_true", help="persist residual/spatial_index.idx sidecar")
+    index.add_argument("--json", action="store_true")
+    index.set_defaults(func=cmd_index)
+
+    region_read = sub.add_parser(
+        "region-read",
+        help="read residuals for one rectangle and compose the exact local patch",
+    )
+    region_read.add_argument("archive")
+    region_read.add_argument("--rect", required=True, help="region as x,y,width,height in image pixels")
+    region_read.add_argument(
+        "--missing", action="append", default=None,
+        help="force a correction block missing (bx,by); repeatable, e.g. --missing 3,2",
+    )
+    region_read.add_argument(
+        "--missing-base", action="append", default=None,
+        help="force a base tile missing (bx,by); repeatable",
+    )
+    region_read.add_argument("--prefetch", action="store_true", help="also read neighbor chunks")
+    region_read.add_argument("--prefetch-radius", type=int, default=1)
+    region_read.add_argument("--out", default=None, help="write the RGBA8 overlay PNG (waiting pixels stay transparent)")
+    region_read.add_argument("--hex", action="store_true", help="include canonical exact sample hex in JSON")
+    region_read.add_argument("--json", action="store_true")
+    region_read.set_defaults(func=cmd_region_read)
+
+    chunk_export = sub.add_parser(
+        "chunk-export",
+        help="split correction.delta into one .darc file per chunk plus the sidecar spatial index",
+    )
+    chunk_export.add_argument("archive")
+    chunk_export.add_argument("--out", default=None, help="chunk directory (default: <archive>/residual/chunks)")
+    chunk_export.add_argument("--json", action="store_true")
+    chunk_export.set_defaults(func=cmd_chunk_export)
     return parser
 
 
