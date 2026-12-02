@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>双层图像归档查看器</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111c33;
+      --panel-2: #17233f;
+      --text: #e5edff;
+      --muted: #9fb0d0;
+      --line: #2a3a5f;
+      --accent: #60a5fa;
+      --good: #34d399;
+      --bad: #f87171;
+      --warn: #fbbf24;
+      --proxy: #c084fc;
+      --preview: #60a5fa;
+      --exact: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top left, #1b2a4a 0, var(--bg) 42%);
+      color: var(--text);
+      font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    }
+    header {
+      padding: 18px 24px 12px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+    #status {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      background: rgba(255,255,255,.04);
+    }
+    #status.ok { color: var(--good); border-color: rgba(52,211,153,.45); background: rgba(52,211,153,.10); }
+    #status.bad { color: var(--bad); border-color: rgba(248,113,113,.5); background: rgba(248,113,113,.10); }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(360px, .95fr);
+      gap: 18px;
+      padding: 18px 24px 28px;
+      align-items: start;
+    }
+    .card {
+      background: linear-gradient(180deg, rgba(23,35,63,.92), rgba(17,28,51,.92));
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 12px 34px rgba(0,0,0,.22);
+    }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .segmented button, .probe-btn, .small-btn {
+      appearance: none;
+      border: 0;
+      color: var(--text);
+      background: var(--panel-2);
+      padding: 8px 12px;
+      cursor: pointer;
+      font: inherit;
+    }
+    .segmented button + button { border-left: 1px solid var(--line); }
+    .segmented button.active { background: #1d4ed8; color: white; }
+    label.check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; user-select: none; }
+    .canvas-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 260px;
+      padding: 14px;
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      background:
+        linear-gradient(45deg, #202b45 25%, transparent 25%, transparent 75%, #202b45 75%),
+        linear-gradient(45deg, #202b45 25%, #18223a 25%, #18223a 75%, #202b45 75%);
+      background-size: 18px 18px;
+      background-position: 0 0, 9px 9px;
+      overflow: auto;
+    }
+    canvas {
+      max-width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      border-radius: 4px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.45);
+      cursor: crosshair;
+      background: transparent;
+    }
+    #canvasHint { position: absolute; right: 18px; bottom: 18px; color: var(--muted); font-size: 12px; background: rgba(15,23,42,.72); padding: 3px 8px; border-radius: 6px; }
+    .probe-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .probe-btn { border: 1px solid var(--line); border-radius: 10px; text-align: left; }
+    .probe-btn:hover { border-color: var(--accent); }
+    .probe-btn.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+    h2 { font-size: 15px; margin: 0 0 10px; }
+    .muted { color: var(--muted); }
+    .warning {
+      border: 1px solid rgba(251,191,36,.5);
+      background: rgba(251,191,36,.10);
+      color: #fde68a;
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin-bottom: 10px;
+    }
+    .error-box {
+      border: 1px solid rgba(248,113,113,.55);
+      background: rgba(248,113,113,.10);
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 9px 11px;
+      white-space: pre-wrap;
+    }
+    .readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+    .reading {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px;
+      background: rgba(255,255,255,.025);
+      min-width: 0;
+    }
+    .reading.preview { border-top: 3px solid var(--preview); }
+    .reading.proxy { border-top: 3px solid var(--proxy); }
+    .reading.exact { border-top: 3px solid var(--exact); }
+    .reading.missing { opacity: .72; }
+    .reading h3 { margin: 0 0 7px; font-size: 13px; display:flex; justify-content:space-between; gap:8px; }
+    .samples { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
+    .byte {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: #0b1428;
+      border: 1px solid var(--line);
+    }
+    .byte small { color: var(--muted); margin-right: 3px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+    table.diff { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    table.diff th, table.diff td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: right; }
+    table.diff th:first-child, table.diff td:first-child { text-align: left; color: var(--muted); }
+    .pos { color: #fca5a5; }
+    .neg { color: #93c5fd; }
+    .zero { color: var(--muted); }
+    dl.meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 10px 0 0; }
+    dl.meta dt { color: var(--muted); }
+    dl.meta dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    .badge { display: inline-block; border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 700; }
+    .badge.good { color: #052e22; background: var(--good); }
+    .badge.bad { color: #450a0a; background: var(--bad); }
+    .probe-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .probe-table th, .probe-table td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: left; vertical-align: top; }
+    .probe-table code { font-family: ui-monospace, monospace; }
+    pre.stats { max-height: 320px; overflow: auto; margin: 0; color: #c7d5f5; }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>双层图像归档查看器</h1>
+    <div id="status" class="status">正在加载归档状态…</div>
+  </header>
+
+  <main>
+    <section>
+      <div class="card">
+        <div class="toolbar">
+          <div class="segmented" role="group" aria-label="显示图层">
+            <button type="button" data-layer="preview" class="active">仅预览 · Layer 1</button>
+            <button type="button" data-layer="proxy">色调代理 · Proxy</button>
+            <button type="button" data-layer="full">完整恢复 · Layer 1+2</button>
+          </div>
+          <label class="check"><input type="checkbox" id="gridToggle" checked> 显示分块/基块网格</label>
+          <label class="check"><input type="checkbox" id="faultToggle"> 模拟所需基块断开</label>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="canvas" width="96" height="64" aria-label="图像取样画布"></canvas>
+          <div id="canvasHint">单击像素读取真实解码字节</div>
+        </div>
+        <div class="probe-bar" id="probeBar"></div>
+      </div>
+
+      <section class="card">
+        <h2>两个跨块半透明探针核对</h2>
+        <div id="probeResults" class="muted">正在读取探针…</div>
+      </section>
+    </section>
+
+    <aside>
+      <section class="card" id="verificationCard">
+        <h2>绑定与验证</h2>
+        <div id="verification"></div>
+      </section>
+
+      <section class="card">
+        <h2>点取像素：代理预览 vs 精确读数</h2>
+        <div id="sampleEmpty" class="muted">点击画布或下方探针按钮。</div>
+        <div id="sampleData" hidden></div>
+      </section>
+
+      <section class="card">
+        <h2>两层大小统计</h2>
+        <pre id="stats" class="stats">加载中…</pre>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/viewer.js"></script>
+</body>
+</html>
